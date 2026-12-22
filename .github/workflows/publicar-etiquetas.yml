@@ -16,7 +16,7 @@ concurrency:
 env:
   IMAGEM: ghcr.io/arthur7114/evolution-api
   # Suba este numero a cada mudanca: a producao aponta para uma versao fixa, nunca para "latest".
-  VERSAO: 2.3.8-etiquetas.1
+  VERSAO: 2.3.8-etiquetas.2
 
 jobs:
   imagem:
@@ -64,6 +64,7 @@ jobs:
           ENV
           sed -i 's/^ *//' /tmp/teste.env
           docker run --rm --network teste --env-file /tmp/teste.env -v "$PWD/test:/t:ro" --entrypoint node "$IMAGEM:$VERSAO" /t/etiquetas.cjs
+          docker run --rm --network teste --env-file /tmp/teste.env -v "$PWD/test:/t:ro" --entrypoint node "$IMAGEM:$VERSAO" /t/etiqueta-lid.cjs
           docker run -d --name api --network teste --env-file /tmp/teste.env -p 8080:8080 "$IMAGEM:$VERSAO"
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:8080/ && exit 0; sleep 1; done
           docker logs api

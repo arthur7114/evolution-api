@@ -4281,6 +4281,22 @@ export class BaileysStartupService extends ChannelStartupService {
     }));
   }
 
+  /**
+   * WhatsApp keeps chat labels under the LID. A label sent with the phone number JID is accepted by the
+   * server but lands on another index, so linked devices do not show it (WhiskeySockets/Baileys#2418).
+   */
+  private async getLabelChatJid(jid: string): Promise<string> {
+    if (!isPnUser(jid)) return jid;
+
+    const lid = await this.client.signalRepository.lidMapping.getLIDForPN(jid);
+    if (!lid) {
+      this.logger.warn(`No LID found for ${jid}, sending the label with the phone number`);
+      return jid;
+    }
+
+    return jidNormalizedUser(lid);
+  }
+
   public async handleLabel(data: HandleLabelDto) {
     const whatsappContact = await this.whatsappNumber({ numbers: [data.number] });
     if (whatsappContact.length === 0) {
@@ -4292,17 +4308,19 @@ export class BaileysStartupService extends ChannelStartupService {
     }
 
     try {
-      if (data.action === 'add') {
-        await this.client.addChatLabel(contact.jid, data.labelId);
-        await this.addLabel(data.labelId, this.instanceId, contact.jid);
+      const chatJid = await this.getLabelChatJid(contact.jid);
 
-        return { numberJid: contact.jid, labelId: data.labelId, add: true };
+      if (data.action === 'add') {
+        await this.client.addChatLabel(chatJid, data.labelId);
+        await this.addLabel(data.labelId, this.instanceId, chatJid);
+
+        return { numberJid: contact.jid, chatJid, labelId: data.labelId, add: true };
       }
       if (data.action === 'remove') {
-        await this.client.removeChatLabel(contact.jid, data.labelId);
-        await this.removeLabel(data.labelId, this.instanceId, contact.jid);
+        await this.client.removeChatLabel(chatJid, data.labelId);
+        await this.removeLabel(data.labelId, this.instanceId, chatJid);
 
-        return { numberJid: contact.jid, labelId: data.labelId, remove: true };
+        return { numberJid: contact.jid, chatJid, labelId: data.labelId, remove: true };
       }
     } catch (error) {
       throw new BadRequestException(`Unable to ${data.action} label to chat`, error.toString());
