@@ -1,0 +1,73 @@
+name: Publicar imagem com etiquetas
+
+on:
+  push:
+    branches: ['etiquetas-2.3.8']
+    paths-ignore: ['**.md']
+
+permissions:
+  contents: read
+  packages: write
+
+concurrency:
+  group: publicar-etiquetas
+  cancel-in-progress: false
+
+env:
+  IMAGEM: ghcr.io/arthur7114/evolution-api
+  # Suba este numero a cada mudanca: a producao aponta para uma versao fixa, nunca para "latest".
+  VERSAO: 2.3.8-etiquetas.1
+
+jobs:
+  imagem:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Entrar no GHCR
+        env:
+          TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
+
+      - name: Parar se a versao ja foi publicada
+        run: |
+          if docker manifest inspect "$IMAGEM:$VERSAO" > /dev/null 2>&1; then
+            echo "::error::$VERSAO ja existe. Suba o numero em VERSAO."
+            exit 1
+          fi
+
+      - name: Construir
+        run: |
+          docker build \
+            --label org.opencontainers.image.source=https://github.com/${{ github.repository }} \
+            --label org.opencontainers.image.revision=${{ github.sha }} \
+            --label org.opencontainers.image.version=$VERSAO \
+            -t "$IMAGEM:$VERSAO" .
+
+      - name: Testar a etiqueta e o boot
+        run: |
+          docker network create teste
+          docker run -d --name db --network teste -e POSTGRES_PASSWORD=teste -e POSTGRES_DB=evolution postgres:17-alpine
+          docker run -d --name redis --network teste redis:7-alpine
+          for i in $(seq 1 30); do docker exec db pg_isready -U postgres -d evolution && break; sleep 1; done
+          cat > /tmp/teste.env <<'ENV'
+          AUTHENTICATION_API_KEY=teste
+          DATABASE_ENABLED=true
+          DATABASE_PROVIDER=postgresql
+          DATABASE_CONNECTION_URI=postgresql://postgres:teste@db:5432/evolution?schema=public
+          CACHE_REDIS_ENABLED=true
+          CACHE_REDIS_URI=redis://redis:6379/6
+          CACHE_REDIS_PREFIX_KEY=evolution
+          CACHE_LOCAL_ENABLED=false
+          TELEMETRY_ENABLED=false
+          ENV
+          sed -i 's/^ *//' /tmp/teste.env
+          docker run --rm --network teste --env-file /tmp/teste.env -v "$PWD/test:/t:ro" --entrypoint node "$IMAGEM:$VERSAO" /t/etiquetas.cjs
+          docker run -d --name api --network teste --env-file /tmp/teste.env -p 8080:8080 "$IMAGEM:$VERSAO"
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:8080/ && exit 0; sleep 1; done
+          docker logs api
+          exit 1
+
+      - name: Publicar
+        run: docker push "$IMAGEM:$VERSAO"

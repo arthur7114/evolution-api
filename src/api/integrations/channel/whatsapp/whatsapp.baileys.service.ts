@@ -374,7 +374,11 @@ export class BaileysStartupService extends ChannelStartupService {
 
       if (this.phoneNumber) {
         await delay(1000);
-        this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber);
+        // WhatsApp can refuse the code (rate-overlimit, bad-request); the QR code still works.
+        this.instance.qrcode.pairingCode = await this.client.requestPairingCode(this.phoneNumber).catch((error) => {
+          this.logger.error({ message: 'Pairing code request refused', error: error?.message, data: error?.data });
+          return null;
+        });
       } else {
         this.instance.qrcode.pairingCode = null;
       }
@@ -520,6 +524,28 @@ export class BaileysStartupService extends ChannelStartupService {
     }
   }
 
+  /**
+   * Message lookup for Baileys: retry resends (`fromMe` keys) and, since 7.2, the `messageSecret`
+   * fallback for addons (poll votes, reactions, edits) to messages from either side. A miss must be
+   * `undefined`, otherwise Baileys resends whatever comes back.
+   */
+  private async getMessageForBaileys(key: proto.IMessageKey): Promise<proto.IMessage | undefined> {
+    const stored = (await this.getMessage(key, true)) as proto.IWebMessageInfo | undefined;
+    if (!stored?.message || !!stored.key?.fromMe !== !!key.fromMe) {
+      return undefined;
+    }
+
+    const messageSecret = stored.message.messageContextInfo?.messageSecret as unknown;
+    if (typeof messageSecret !== 'string') {
+      return stored.message;
+    }
+
+    return {
+      ...stored.message,
+      messageContextInfo: { ...stored.message.messageContextInfo, messageSecret: Buffer.from(messageSecret, 'base64') },
+    };
+  }
+
   private async getMessage(key: proto.IMessageKey, full = false) {
     try {
       // Use raw SQL to avoid JSON path issues
@@ -646,7 +672,7 @@ export class BaileysStartupService extends ChannelStartupService {
       },
       msgRetryCounterCache: this.msgRetryCounterCache,
       generateHighQualityLinkPreview: true,
-      getMessage: async (key) => (await this.getMessage(key)) as Promise<proto.IMessage>,
+      getMessage: (key) => this.getMessageForBaileys(key),
       ...browserOptions,
       markOnlineOnConnect: this.localSettings.alwaysOnline,
       retryRequestDelayMs: 350,

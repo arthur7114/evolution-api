@@ -1,5 +1,6 @@
 import { CacheService } from '@api/services/cache.service';
 import { Logger } from '@config/logger.config';
+import { idsOfType } from '@utils/auth-state-key-ids';
 import { AuthenticationCreds, AuthenticationState, initAuthCreds, proto, SignalDataTypeMap } from 'baileys';
 
 export async function useMultiFileAuthStateRedisDb(
@@ -61,7 +62,7 @@ export async function useMultiFileAuthStateRedisDb(
             ids.map(async (id) => {
               let value = await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
-                value = proto.Message.AppStateSyncKeyData.create(value);
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
               }
 
               data[id] = value;
@@ -81,6 +82,9 @@ export async function useMultiFileAuthStateRedisDb(
           }
 
           await Promise.all(tasks);
+        },
+        listIds: async function* (type) {
+          yield* idsOfType(type, await cache.hFields(instanceName, `${type}-`));
         },
       },
     },

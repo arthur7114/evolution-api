@@ -3,7 +3,8 @@ import { CacheService } from '@api/services/cache.service';
 import { CacheConf, configService } from '@config/env.config';
 import { Logger } from '@config/logger.config';
 import { INSTANCE_DIR } from '@config/path.config';
-import { AuthenticationState, BufferJSON, initAuthCreds, WAProto as proto } from 'baileys';
+import { decodeFileId, idsOfType } from '@utils/auth-state-key-ids';
+import { AuthenticationState, BufferJSON, initAuthCreds, SignalDataTypeMap, WAProto as proto } from 'baileys';
 import fs from 'fs/promises';
 import path from 'path';
 
@@ -166,6 +167,17 @@ export default async function useMultiFileAuthStatePrisma(
     await deleteAuthKey(sessionId);
   }
 
+  async function listIds(type: keyof SignalDataTypeMap): Promise<string[]> {
+    if (configService.get<CacheConf>('CACHE').REDIS.ENABLED) {
+      return idsOfType(type, await cache.hFields(sessionId, `${type}-`));
+    }
+
+    const files = await fs.readdir(localFolder).catch((): string[] => []);
+    const names = files.filter((file) => file.endsWith('.json')).map((file) => file.slice(0, -'.json'.length));
+
+    return idsOfType(type, names).map((id) => decodeFileId(type, id));
+  }
+
   let creds = await readData('creds');
   if (!creds) {
     creds = initAuthCreds();
@@ -182,7 +194,7 @@ export default async function useMultiFileAuthStatePrisma(
             ids.map(async (id) => {
               let value = await readData(`${type}-${id}`);
               if (type === 'app-state-sync-key' && value) {
-                value = proto.Message.AppStateSyncKeyData.create(value);
+                value = proto.Message.AppStateSyncKeyData.fromObject(value);
               }
 
               data[id] = value;
@@ -201,6 +213,9 @@ export default async function useMultiFileAuthStatePrisma(
             }
           }
           await Promise.all(tasks);
+        },
+        listIds: async function* (type) {
+          yield* await listIds(type);
         },
       },
     },
